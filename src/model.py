@@ -191,7 +191,7 @@ class model(generic_potential.generic_potential):
         g = self.gX
         mDP2 = np.array([(g**2.)*(v**2.)])
 
-        if self.daisyResum == 1 or 2:
+        if self.daisyResum in (1, 2):
             # Temperature corrections for scalar (i.e. Higgs)
             # "Even" and "Odd" denote the CP-symmetry factor
             cS = self.lambdaf / 2. + g**2 / 4.

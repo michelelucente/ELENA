@@ -1,3 +1,4 @@
+import warnings
 import numpy as np
 from scipy.integrate import cumulative_trapezoid, trapezoid
 try:
@@ -12,16 +13,25 @@ from dof_interpolation import g_rho
 
 M_pl = 2.4353234600842885e+18
 
-def find_extrema(V, dV, T, Phimax = 150, step = 1):
+def find_extrema(V, dV, T, Phimax = 150, step = 1, max_doublings = 10):
         phi = np.arange(step, Phimax + step, step)
         phi = phi.reshape(-1,1)
         
         v = V(phi, T)
         argmaxV = np.argmax(v)
+        doublings = 0
         while (argmaxV + 1) != len(v):
             if np.isnan(v[argmaxV]):
                 return [], [], []
+            elif doublings == max_doublings:
+                # The range is doubled until the potential rises again at large field. If it never does (no true
+                # vacuum, potential unbounded from below) the search would not end, and the grid would be twice
+                # as large at every pass.
+                warnings.warn(f"find_extrema: at T = {T} the potential does not rise again up to phi = {Phimax:.6g}; "
+                              "it is treated as unbounded from below and no extrema are returned", RuntimeWarning)
+                return [], [], []
             else:
+                doublings += 1
                 Phimax *= 2
                 phi = np.arange(step, Phimax, step)
                 phi = phi.reshape(-1,1)

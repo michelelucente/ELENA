@@ -3,7 +3,9 @@ espinosa.py
 
 This module provides the class Vt_vec for the computation of the action using the Espinosa method [1805.03680].
 """
+import warnings
 import numpy as np
+from scipy.integrate import trapezoid
 from scipy.special import gamma
 
 Tbarrier = None
@@ -18,16 +20,25 @@ def set_Tsmooth(value):
     Tsmooth = value
 
 
-def find_extrema(V, dV, T, Phimax = 150, step = 1):
+def find_extrema(V, dV, T, Phimax = 150, step = 1, max_doublings = 10):
         phi = np.arange(step, Phimax + step, step)
         phi = phi.reshape(-1,1)
         
         v = V(phi, T)
         argmaxV = np.argmax(v)
+        doublings = 0
         while (argmaxV + 1) != len(v):
             if np.isnan(v[argmaxV]):
                 return [], [], []
+            elif doublings == max_doublings:
+                # The range is doubled until the potential rises again at large field. If it never does (no true
+                # vacuum, potential unbounded from below) the search would not end, and the grid would be twice
+                # as large at every pass.
+                warnings.warn(f"find_extrema: at T = {T} the potential does not rise again up to phi = {Phimax:.6g}; "
+                              "it is treated as unbounded from below and no extrema are returned", RuntimeWarning)
+                return [], [], []
             else:
+                doublings += 1
                 Phimax *= 2
                 phi = np.arange(step, Phimax, step)
                 phi = phi.reshape(-1,1)
@@ -194,6 +205,18 @@ class Vt_vec:
             self.phi_shift = self.phi[self.false_vev_argument]
             self.phi_original_false_vev = self.phi_shift - self.step_phi
             self.V_shift = self.V[self.false_vev_argument]
+            if self.false_min == 0:
+                # The false vacuum is phi = 0, which is not a point of the grid (it starts at step_phi): the origin
+                # is phi = 0 itself and the whole grid is kept. Taking the first grid point as origin lowers the
+                # barrier by V(step_phi) and makes the action too small by an amount proportional to step_phi.
+                self.false_vev_argument = -1
+                self.phi_shift = 0.0
+                self.phi_original_false_vev = 0.0
+                with np.errstate(all='ignore'):
+                    self.V_shift = V(np.zeros((1, 1)), self.T)[0]
+                if not np.isfinite(self.V_shift):
+                    # e.g. phi**4 * log(phi**2): take the limit from the first two grid points, with V'(0) = 0
+                    self.V_shift = (4 * self.V[0] - self.V[1]) / 3
             self.argminV = self.find_closest_index(self.phi, self.true_min)
             self.vevT_original = self.phi[self.argminV]
             if val[true_min_idx] < 0:
@@ -230,12 +253,15 @@ class Vt_vec:
                     self.vt2 = self.Vt2(self.phi, self.phi0)
                     self.vt3 = self.Vt3(self.phi, self.phi0)
                     self.phi0T = self.phi0 - self.phiT
-                    self.c = 4 * self.phiT**2 * self.phi0T**2 * (self.phi0**2 + 2 * self.phi0T * self.phiT)              
+                    # a4 solves c*a4**2 - 2*a0T*a4 + Ut3T = 0: the equation of V_t at the top of the barrier,
+                    # d*Vt'**2 + 2*(d-1)*(V - Vt)*Vt'' = 0, with Vt = Vt3 + a4*phi**2*(phi - phi0)**2.
+                    # For d = 4 the three coefficients are those of eq. 20 in 1805.03680.
+                    self.c = 4 * self.phiT**2 * self.phi0T**2 * (self.d * (self.phi0T - self.phiT)**2 - (self.d - 1) * (self.phi0**2 - 6 * self.phi0T * self.phiT))
                     self.Vt3T = (self.Vt3(np.array([self.phiT]), self.phi0)).reshape(1,-1)
                     self.d1Vt3T = (self.d1Vt3(np.array([self.phiT]), self.phi0))
                     self.d2Vt3T = (self.d2Vt3(np.array([self.phiT]), self.phi0))[0]
-                    self.Ut3T = 4 * self.d1Vt3T**2 + 6*(self.VT - self.Vt3T) * self.d2Vt3T
-                    self.a0T = -6*(self.VT - self.Vt3T)*(self.phi0**2 - 6*self.phi0T*self.phiT) - 8*self.phiT*(self.phi0T-self.phiT)*self.phi0T*self.d1Vt3T + 3 * self.phiT**2 * self.phi0T**2 * self.d2Vt3T
+                    self.Ut3T = self.d * self.d1Vt3T**2 + 2*(self.d - 1)*(self.VT - self.Vt3T) * self.d2Vt3T
+                    self.a0T = -2*(self.d - 1)*(self.VT - self.Vt3T)*(self.phi0**2 - 6*self.phi0T*self.phiT) - 2*self.d*self.phiT*(self.phi0T-self.phiT)*self.phi0T*self.d1Vt3T + (self.d - 1) * self.phiT**2 * self.phi0T**2 * self.d2Vt3T
                     self.a4 = ((self.a0T - np.sqrt(self.a0T**2 - self.c*self.Ut3T) ) / self.c)[0]
                     self.vt4 = self.Vt4(self.phi, self.phi0)
                     self.dvt4 = self.dVt4(self.phi, self.phi0)
@@ -244,7 +270,7 @@ class Vt_vec:
                         for el in self.phi0:
                             self.all_sums[el] = self.sums[self.phi0 == el][0]
                             self.all_vt4[el] = self.vt4[self.phi0 == el][0]
-                    self.action = ( ((self.d-1)**(self.d-1) * (2*np.pi)**(self.d/2))/(gamma(1 + self.d/2)) ) * np.trapz((self.integrand[self.phi0==self.phi0_min])[0], self.phi)
+                    self.action = ( ((self.d-1)**(self.d-1) * (2*np.pi)**(self.d/2))/(gamma(1 + self.d/2)) ) * trapezoid((self.integrand[self.phi0==self.phi0_min])[0], self.phi)
                     self.action_over_T = self.action / self.T if self.T > 0 else np.inf
 
                     diff = np.abs(action_over_T_old - self.action_over_T) / action_over_T_old if counter > 0 else np.inf
@@ -263,24 +289,26 @@ class Vt_vec:
         result = (self.V0 / phi0) * phi_reshaped
         return result.T
 
+    # The coefficients of Vt2 and Vt3 follow from Vt'(phi0) = (d-1)/d * V'(phi0) and Vt'(0) = 0: they depend on
+    # the dimension d of the action (3/4 and the factors 4, 8 of eqs. 18-19 in 1805.03680 are the case d = 4).
     def Vt2(self, phi, phi0):
         phi_reshaped = phi[:, np.newaxis] 
-        result = phi_reshaped * (3 * phi0 * self.dV0 - 4 * self.V0) * (phi_reshaped - phi0) / (4 * phi0**2)
+        result = phi_reshaped * ((self.d - 1) * phi0 * self.dV0 - self.d * self.V0) * (phi_reshaped - phi0) / (self.d * phi0**2)
         return self.Vt1(phi, phi0) + result.T
 
     def Vt3(self, phi, phi0):
         phi_reshaped = phi[:, np.newaxis] 
-        result = phi_reshaped * (3 * phi0 * self.dV0 - 8 * self.V0) * (phi_reshaped - phi0)**2 / (4 * phi0**3)
+        result = phi_reshaped * ((self.d - 1) * phi0 * self.dV0 - 2 * self.d * self.V0) * (phi_reshaped - phi0)**2 / (self.d * phi0**3)
         return self.Vt2(phi, phi0) + result.T
 
     def d1Vt3(self, phi, phi0):
         phi_reshaped = phi[:, np.newaxis] 
-        result = 3*phi_reshaped * (self.dV0*(3*phi_reshaped - 2*phi0)*phi0 + 8*(phi0-phi_reshaped)*self.V0) / (4*phi0**3)
+        result = phi_reshaped * ((self.d - 1)*self.dV0*(3*phi_reshaped - 2*phi0)*phi0 + 6*self.d*(phi0-phi_reshaped)*self.V0) / (self.d*phi0**3)
         return result
 
     def d2Vt3(self, phi, phi0):
         phi_reshaped = phi[:, np.newaxis] 
-        result = 3*(self.dV0*(3*phi_reshaped - phi0)*phi0 + 4*(phi0-2*phi_reshaped)*self.V0) / (2*phi0**3)
+        result = 2*((self.d - 1)*self.dV0*(3*phi_reshaped - phi0)*phi0 + 3*self.d*(phi0-2*phi_reshaped)*self.V0) / (self.d*phi0**3)
         return result
 
     def Vt4(self, phi, phi0):
@@ -309,7 +337,8 @@ class Vt_vec:
         # Apply the mask to keep only the entries where phi <= phi0[j]
         masked_difference = np.where(mask, difference, 0)
         masked_difference[masked_difference < 0] = 0
-        self.integrand = ( masked_difference**(self.d/2) ) / self.dvt4**(self.d - 1)
+        # |Vt'|: Vt' is negative between the two vacua, and for even d the power d - 1 is odd
+        self.integrand = ( masked_difference**(self.d/2) ) / np.abs(self.dvt4)**(self.d - 1)
         self.non_zero_in_integrand = np.array([np.sum(sub_array > 0) for sub_array in self.integrand])
         sums = np.sum(self.integrand, axis=1)
 

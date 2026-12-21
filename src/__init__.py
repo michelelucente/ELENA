@@ -11,7 +11,7 @@ tunnelling potential formalism for fast computation of finite-temperature
 tunnelling actions and resulting gravitational wave spectra.
 """
 
-__version__ = '1.0'
+__version__ = '1.1'
 __author__ = 'Francesco Costa, Jaime Hoefken Zink, Michele Lucente, Silvia Pascoli, Salvador Rosauro-Alcaraz'
 __email__ = 'francesco.costa@matfyz.cuni.cz, jaime.hoefkenzink@ncbj.gov.pl, michele.lucente@unibo.it, silvia.pascoli@unibo.it, rosauroa@bo.infn.it'
 
